@@ -1271,6 +1271,33 @@ void RenderStage::drawInner(osg::RenderInfo& renderInfo,RenderLeaf*& previous, b
 
             if (blitMask)
             {
+#if !defined(OSG_GLES1_AVAILABLE) && !defined(OSG_GLES2_AVAILABLE)
+                // VRV_PATCH BEGIN
+                // With more than one color attachment, this blit copies color attachment 0 together with depth
+                // and stencil, and the loop below copies the other color attachments. That is one blit for each
+                // buffer, which is the fewest possible.
+                //
+                // Binding the resolve framebuffer above selects all of its numbered color attachments as draw
+                // buffers, but a blit has only one read buffer. Without the two calls below, this blit wrote
+                // that one read buffer into every color attachment. The read buffer was the one that the loop
+                // below left selected in the previous frame, which is the last color attachment. The loop then
+                // copied every color attachment again, so this was only wasted work while all color
+                // attachments had the same component type. When they do not (for example a float color buffer
+                // and an unsigned integer buffer), OpenGL rejects the whole blit with GL_INVALID_OPERATION, and
+                // the depth and stencil buffers, which are part of the same blit, were not copied either. The
+                // resolved depth texture stayed empty.
+                //
+                // With one read buffer and one draw buffer of the same attachment, the formats always match.
+                // A camera with a single color attachment is not affected: needToBlitColorBuffers is false,
+                // and it still needs only this one blit.
+                if (needToBlitColorBuffers && (blitMask & GL_COLOR_BUFFER_BIT))
+                {
+                    glReadBuffer(GL_COLOR_ATTACHMENT0_EXT);
+                    glDrawBuffer(GL_COLOR_ATTACHMENT0_EXT);
+                }
+                // VRV_PATCH END
+#endif
+
                 // Blit to the resolve framebuffer.
                 // Note that (with nvidia 175.16 windows drivers at least) if the read
                 // framebuffer is multisampled then the dimension arguments are ignored
@@ -1291,7 +1318,8 @@ void RenderStage::drawInner(osg::RenderInfo& renderInfo,RenderLeaf*& previous, b
                     end =_resolveFbo->getAttachmentMap().end(); it != end; ++it)
                 {
                     osg::Camera::BufferComponent attachment = it->first;
-                    if (attachment >= osg::Camera::COLOR_BUFFER0)
+                    // VRV_PATCH: was >=. The blit above has copied COLOR_BUFFER0 already, with depth and stencil.
+                    if (attachment > osg::Camera::COLOR_BUFFER0)
                     {
                         glReadBuffer(GL_COLOR_ATTACHMENT0_EXT + (attachment - osg::Camera::COLOR_BUFFER0));
                         glDrawBuffer(GL_COLOR_ATTACHMENT0_EXT + (attachment - osg::Camera::COLOR_BUFFER0));
@@ -1323,6 +1351,17 @@ void RenderStage::drawInner(osg::RenderInfo& renderInfo,RenderLeaf*& previous, b
 
               if (blitMask)
               {
+#if !defined(OSG_GLES1_AVAILABLE) && !defined(OSG_GLES2_AVAILABLE)
+                 // With more than one color attachment, copy color attachment 0 of this layer together with
+                 // its depth and stencil, and leave the other color attachments to the loop below. See the
+                 // comment at the blit of the path above for a framebuffer that is not a texture array.
+                 if (needToBlitColorBuffers && (blitMask & GL_COLOR_BUFFER_BIT))
+                 {
+                    glReadBuffer(GL_COLOR_ATTACHMENT0_EXT);
+                    glDrawBuffer(GL_COLOR_ATTACHMENT0_EXT);
+                 }
+#endif
+
                  ext->glBlitFramebuffer(
                     static_cast<GLint>(_viewport->x()), static_cast<GLint>(_viewport->y()),
                     static_cast<GLint>(_viewport->x() + _viewport->width()), static_cast<GLint>(_viewport->y() + _viewport->height()),
@@ -1339,7 +1378,8 @@ void RenderStage::drawInner(osg::RenderInfo& renderInfo,RenderLeaf*& previous, b
                     end = _resolveArrayLayerFbos[i]->getAttachmentMap().end(); it != end; ++it)
                  {
                     osg::Camera::BufferComponent attachment = it->first;
-                    if (attachment >= osg::Camera::COLOR_BUFFER0)
+                    // Was >=. The blit above has copied COLOR_BUFFER0 already, with depth and stencil.
+                    if (attachment > osg::Camera::COLOR_BUFFER0)
                     {
                        glReadBuffer(GL_COLOR_ATTACHMENT0_EXT + (attachment - osg::Camera::COLOR_BUFFER0));
                        glDrawBuffer(GL_COLOR_ATTACHMENT0_EXT + (attachment - osg::Camera::COLOR_BUFFER0));
